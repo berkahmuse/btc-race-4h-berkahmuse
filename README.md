@@ -21,14 +21,14 @@ Orders decided on bar *k* fill at bar *k+1*'s open (protocol latency). Fully det
 
 | Metric | Value |
 |---|---|
-| Net PnL | **+$4.116147** |
-| Trades | 76 |
-| Max drawdown | 1.9241% |
-| Win rate | 66.7% |
-| Fees | $3.842431 (net PnL at 2× fees: +$0.268991) |
-| Guardrails | met on dev (76 trades, DD well under 25%) |
+| Net PnL | **+$1.341181** |
+| Trades | 80 |
+| Max drawdown | 1.1697% |
+| Win rate | 33.3% |
+| Fees | $3.441243 (net PnL at 2× fees: −$2.105692) |
+| Guardrails | met on dev (80 trades, DD well under 25%) |
 
-Two local `grade-local` runs produce byte-identical action logs (`action_log_sha256 db2ea704f080cd0977287c3b0879619e217e46a26ba14c909ab0104071a39738`).
+Two local `grade-local` runs produce byte-identical action logs (`action_log_sha256 3fa25538ae051dcc5b6a39e7ec4e28b022fc3d5c0712e17981d4e7c22709f9a1`).
 
 Baselines on the same dev window, for comparison: buy-and-hold +$6.39 (1 trade), momentum +$6.06 (1 trade), rsi-bollinger −$41.12 (20 trades), ema-cross −$91.37 (55 trades), adx-momentum −$43.26 (31 trades). The 1-minute bars are nearly a random walk with a +1.04% drift over the window (stdev 5.7 bps/bar), so frequent trading only pays when each rung clears the ~15 bps round-trip cost at $100 size — the ladder does that, while the baselines either trade once or churn at a loss.
 
