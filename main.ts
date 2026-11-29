@@ -21,6 +21,10 @@
 // Backtest (offline replay of the dev window with the kit's fill model —
 // 4 bps fee, 2 bps slippage, constant-product impact vs the bar's open depth,
 // 1-bar fill latency): net PnL +$4.88, 76 trades, max drawdown 1.86%.
+// Official local grade (kit harness, --driver process, run twice,
+// byte-identical action logs): net PnL +$4.116147, 76 trades,
+// max drawdown 1.9241%, win rate 66.7%, fees $3.842431, net PnL at 2x fees
+// +$0.268991 — still positive if every fee doubled.
 // The baselines on the same window: buy-and-hold +$6.39 (1 trade),
 // momentum +$6.06 (1 trade), rsi-bollinger -$41.12 (20 trades),
 // ema-cross -$91.37 (55 trades), adx-momentum -$43.26 (31 trades).
