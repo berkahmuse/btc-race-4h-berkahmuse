@@ -158,17 +158,16 @@ function onBatch(state: BarsState, batch: Batch): OrderInput[] {
 
   // Mean-reversion exit: each tranche carries its own sell level (18 bps
   // above its fill price). When the close reaches a tranche's level, sell
-  // the reached tranche with the highest level — the most expensive rung
-  // that has earned its exit — while the cheaper rungs stay held, so a
-  // reversal after a partial sale leaves the ladder holding its lowest
-  // buys. Two tranches are always kept as a drift core. One order per
-  // bar, so this returns at once.
+  // that tranche — the reached one with the lowest level first, so a
+  // partial recovery banks the cheapest rung while the ladder unwinds.
+  // Two tranches are always kept as a drift core. One order per bar, so
+  // this returns at once.
   if (!flattenPending && pendingSells.size === 0 && tranches.length > KEEP_CORE) {
     let sellIdx = -1;
-    let sellLevel = -Infinity;
+    let sellLevel = Infinity;
     for (let i = 0; i < tranches.length; i++) {
       const level = (tranches[i] as Tranche).price * (1 + SELL_STEP_BPS / 10000);
-      if (close >= level && level > sellLevel) {
+      if (close >= level && level < sellLevel) {
         sellLevel = level;
         sellIdx = i;
       }
@@ -186,9 +185,12 @@ function onBatch(state: BarsState, batch: Batch): OrderInput[] {
   // Ladder buy: the trailing buy level follows the price upward; buy one
   // $100 tranche (the minimum notional from hello) each time the close
   // steps 13 bps below it, but only below the mean — the dip must sit
-  // under SMA(30), so no pullback from a high above the mean is bought.
-  // Gated on RSI(14) < 65. After a buy the level resets to that close,
-  // so the next rung needs a further 13 bps step down as the dip deepens.
+  // under SMA(30), so no pullback from a high above the mean is bought —
+  // and only outside the stop zone, so a flatten is not re-entered on
+  // the very next bar while the close is still 1% or more below the
+  // mean. Gated on RSI(14) < 65. After a buy the level resets to that
+  // close, so the next rung needs a further 13 bps step down as the dip
+  // deepens.
   if (buyLevel === null) buyLevel = mean;
   if (close > buyLevel) buyLevel = close;
   const trancheNotional = BigInt(state.hello.fees.min_notional_quote_units);
@@ -198,6 +200,7 @@ function onBatch(state: BarsState, batch: Batch): OrderInput[] {
     tranches.length + pendingBuys < MAX_TRANCHES &&
     rsi < RSI_BUY_MAX &&
     close <= mean &&
+    close > stopLine &&
     state.cash >= trancheNotional &&
     state.weightRoom(SYMBOL) >= trancheNotional &&
     close <= buyLevel * (1 - BUY_STEP_BPS / 10000)
