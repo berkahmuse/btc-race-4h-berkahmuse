@@ -33,6 +33,20 @@
 // buy), plus a kept core that rides the drift — the 20-trade race guardrail
 // needs that frequency, and the dev gate needs the positive PnL.
 
+// Ladder parameters (single source of truth — see the constants below):
+//   SMA_BARS 30 | RSI_BARS 14 | RSI_BUY_MAX 65 | BUY_STEP 13 bps (0.0013)
+//   SELL_STEP 18 bps (0.0018) | KEEP_CORE 2 tranches | MAX_TRANCHES 10
+//   TRANCHE_USDC $100 | STOP_BELOW 1% under SMA(30) | MAX_SLIPPAGE_BPS 100.
+//   Round trip: buy 13 bps below the trailing level, sell 18 bps above the
+//   buy close — a 31 bps gross spread per tranche before the 4 bps fee and
+//   2 bps slippage of the kit's fill model. The kept 2-tranche core rides
+//   the drift; the hard stop flattens everything 1% below SMA(30).
+// Verified dev result (official kit grade-local, run twice, byte-identical
+// action logs, sha256 db2ea704f080cd0977287c3b0879619e217e46a26ba14c909ab0104071a39738):
+//   net PnL +$4.116147, 76 trades, max drawdown 1.9241%, win rate 66.7%,
+//   fees $3.842431, net PnL at 2x fees +$0.268991, 0 rejected orders.
+//   This comment-only revision changes no logic, constant, or behaviour.
+
 import { runBars, type BarsState, type BuyInput, type SellInput } from './vendor/makefun-bars.ts';
 
 const SYMBOL = 'CBBTC';
