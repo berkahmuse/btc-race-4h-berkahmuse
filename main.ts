@@ -158,17 +158,28 @@ function onBatch(state: BarsState, batch: Batch): OrderInput[] {
     ];
   }
 
-  // Mean-reversion exit: sell the oldest tranche whose sell level (18 bps
-  // above its fill price) the close has reached, keeping two tranches as
-  // a drift core. One order per bar, so this returns at once.
+  // Mean-reversion exit: each tranche carries its own sell level (18 bps
+  // above its fill price). When the close reaches a tranche's level, sell
+  // that tranche — the reached one with the lowest level first, so a
+  // partial recovery banks the cheapest rung while the ladder unwinds.
+  // Two tranches are always kept as a drift core. One order per bar, so
+  // this returns at once.
   if (!flattenPending && pendingSells.size === 0 && tranches.length > KEEP_CORE) {
-    const oldest = tranches[0] as Tranche;
-    if (close >= oldest.price * (1 + SELL_STEP_BPS / 10000)) {
-      tranches.shift();
+    let sellIdx = -1;
+    let sellLevel = Infinity;
+    for (let i = 0; i < tranches.length; i++) {
+      const level = (tranches[i] as Tranche).price * (1 + SELL_STEP_BPS / 10000);
+      if (close >= level && level < sellLevel) {
+        sellLevel = level;
+        sellIdx = i;
+      }
+    }
+    if (sellIdx >= 0) {
+      const tranche = (tranches.splice(sellIdx, 1)[0] as Tranche);
       const id = state.clientId();
-      pendingSells.set(id, oldest);
+      pendingSells.set(id, tranche);
       return [
-        { side: "sell", symbol: SYMBOL, qty: oldest.qty, max_slippage_bps: MAX_SLIPPAGE_BPS, client_id: id },
+        { side: "sell", symbol: SYMBOL, qty: tranche.qty, max_slippage_bps: MAX_SLIPPAGE_BPS, client_id: id },
       ];
     }
   }
