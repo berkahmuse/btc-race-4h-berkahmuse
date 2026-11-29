@@ -16,10 +16,8 @@
 //   never chases an overbought top. At most 10 tranches ($1,000 = full
 //   equity). After a buy the level resets to that close, so the next rung
 //   needs a further 13 bps step down.
-// - Exit: each tranche carries a sell level 18 bps above its buy close
-//   (the close of the bar the buy was decided on). When the close reaches
-//   it, one tranche is sold — the reached one with the lowest level first,
-//   so a partial recovery banks the cheapest rung. Two tranches are
+// - Exit: each tranche carries a sell level 18 bps above its fill price.
+//   When the close reaches it, one tranche is sold. Two tranches are
 //   always kept as a drift core, so the bot stays exposed to drift.
 // - Stop: if the close falls 1% below SMA(30), flatten the whole position
 //   at once and reset the ladder (the trailing level restarts from the
@@ -44,7 +42,7 @@ const STOP_BELOW_BPS = 100; // 1% below SMA(30)
 const MAX_SLIPPAGE_BPS = 100;
 
 interface Tranche {
-  price: number; // buy close of the tranche: the close of the bar its buy was decided on
+  price: number; // fill price of the buy, in raw price units
   qty: bigint; // filled asset quantity
 }
 
@@ -62,7 +60,6 @@ let rsiSeeded = false;
 let buyLevel: number | null = null; // trailing level the buy steps measure from
 const tranches: Tranche[] = []; // filled buys, oldest first
 let pendingBuys = 0; // buys sent, fill not yet reported
-let pendingBuyRef: number | null = null; // close of the bar the pending buy was decided on
 const pendingSells = new Map<string, Tranche>(); // sell client_id -> tranche
 let flattenPending = false; // a flatten-all sell is in flight
 
@@ -87,17 +84,15 @@ function onBatch(state: BarsState, batch: Batch): OrderInput[] {
   const close = Number(bar.c);
 
   // Fold in the fills of the orders decided on the previous batch. A buy
-  // fill becomes a tranche (its sell level sits 18 bps above its buy
-  // close); a rejected sell puts its tranche back on the ladder; a
-  // flatten fill clears it.
+  // fill becomes a tranche (its fill price sets its sell level); a rejected
+  // sell puts its tranche back on the ladder; a flatten fill clears it.
   for (const fill of batch.fills) {
     if (fill.symbol !== SYMBOL) continue;
     if (fill.side === "buy") {
       pendingBuys = Math.max(0, pendingBuys - 1);
       if (fill.status === "filled") {
-        tranches.push({ price: pendingBuyRef ?? Number(fill.price), qty: BigInt(fill.qty) });
+        tranches.push({ price: Number(fill.price), qty: BigInt(fill.qty) });
       }
-      pendingBuyRef = null;
     } else {
       const tranche = pendingSells.get(fill.client_id);
       pendingSells.delete(fill.client_id);
@@ -162,17 +157,18 @@ function onBatch(state: BarsState, batch: Batch): OrderInput[] {
   }
 
   // Mean-reversion exit: each tranche carries its own sell level (18 bps
-  // above its buy close — the close of the bar the buy was decided on).
-  // When the close reaches a tranche's level, sell that tranche — the
-  // reached one with the lowest level first, so a partial recovery banks
-  // the cheapest rung while the ladder unwinds. Two tranches are always
-  // kept as a drift core. One order per bar, so this returns at once.
+  // above its fill price). When the close reaches a tranche's level, sell
+  // the reached tranche with the highest level — the most expensive rung
+  // that has earned its exit — while the cheaper rungs stay held, so a
+  // reversal after a partial sale leaves the ladder holding its lowest
+  // buys. Two tranches are always kept as a drift core. One order per
+  // bar, so this returns at once.
   if (!flattenPending && pendingSells.size === 0 && tranches.length > KEEP_CORE) {
     let sellIdx = -1;
-    let sellLevel = Infinity;
+    let sellLevel = -Infinity;
     for (let i = 0; i < tranches.length; i++) {
       const level = (tranches[i] as Tranche).price * (1 + SELL_STEP_BPS / 10000);
-      if (close >= level && level < sellLevel) {
+      if (close >= level && level > sellLevel) {
         sellLevel = level;
         sellIdx = i;
       }
@@ -208,7 +204,6 @@ function onBatch(state: BarsState, batch: Batch): OrderInput[] {
   ) {
     buyLevel = close;
     pendingBuys += 1;
-    pendingBuyRef = close;
     return [
       { side: "buy", symbol: SYMBOL, notional_quote_units: trancheNotional, max_slippage_bps: MAX_SLIPPAGE_BPS },
     ];
