@@ -8,18 +8,20 @@
 // carrying at most one order. Orders decided on bar k fill at bar k+1's open.
 //
 // Strategy (re-implemented here from the entry README's prose spec):
-// - Reference: SMA(30) of closes. Ladder rungs hang below the mean: the
-//   next rung sits 13 bps below SMA(30) for each tranche already held, so
-//   tranches scale in as a dip below the mean deepens, and the rungs rise
-//   with the mean as it follows the price upward. A buy is only taken
-//   while RSI(14) < 65, so it never chases an overbought top. At most 10
-//   tranches ($1,000 = full equity).
+// - Reference: SMA(30) of closes. A trailing buy level follows the price
+//   upward; each time the close steps 13 bps below it, buy one $100
+//   tranche, so tranches scale in as a dip deepens — but only below the
+//   mean, so the bot buys dips under SMA(30) and never chases a pullback
+//   from a high above it. A buy is only taken while RSI(14) < 65, so it
+//   never chases an overbought top. At most 10 tranches ($1,000 = full
+//   equity). After a buy the level resets to that close, so the next rung
+//   needs a further 13 bps step down.
 // - Exit: each tranche carries a sell level 18 bps above its fill price.
 //   When the close reaches it, sell that one tranche — except two tranches
 //   are always kept as a drift core, so the bot stays exposed to drift.
 // - Stop: if the close falls 1% below SMA(30), flatten the whole position
-//   at once and reset the ladder (the rung count restarts from zero, so
-//   the next buy waits for a fresh 13 bps step below the mean).
+//   at once and reset the ladder (the trailing level restarts from the
+//   mean, so the next buy waits for a fresh 13 bps step below it).
 // - Costs: a full-size round trip pays ~26 bps in fees, slippage and impact;
 //   the 13 bps buy step + 18 bps sell step clear that per rung. One order
 //   per bar at most; every order caps slippage at 100 bps.
@@ -55,6 +57,7 @@ let avgLoss = 0;
 let rsiSeeded = false;
 
 // --- ladder state ---
+let buyLevel: number | null = null; // trailing level the buy steps measure from
 const tranches: Tranche[] = []; // filled buys, oldest first
 let pendingBuys = 0; // buys sent, fill not yet reported
 const pendingSells = new Map<string, Tranche>(); // sell client_id -> tranche
@@ -98,6 +101,7 @@ function onBatch(state: BarsState, batch: Batch): OrderInput[] {
         if (tranche.qty === 0n) {
           // Flatten fill: the whole ladder is gone; reset it.
           tranches.length = 0;
+          buyLevel = null;
           flattenPending = false;
         }
       } else if (tranche.qty === 0n) {
@@ -178,23 +182,26 @@ function onBatch(state: BarsState, batch: Batch): OrderInput[] {
     }
   }
 
-  // Ladder buy: rungs hang below the mean — the next rung sits 13 bps
-  // below SMA(30) for each tranche already held, so the bot scales in as
-  // a dip below the mean deepens, and the rungs rise with the mean as it
-  // follows the price upward. Gated on RSI(14) < 65, so it never chases
-  // an overbought top.
-  const rung = tranches.length + pendingBuys;
-  const buyLevel = mean * (1 - (BUY_STEP_BPS * (rung + 1)) / 10000);
+  // Ladder buy: the trailing buy level follows the price upward; buy one
+  // $100 tranche (the minimum notional from hello) each time the close
+  // steps 13 bps below it, but only below the mean — the dip must sit
+  // under SMA(30), so no pullback from a high above the mean is bought.
+  // Gated on RSI(14) < 65. After a buy the level resets to that close,
+  // so the next rung needs a further 13 bps step down as the dip deepens.
+  if (buyLevel === null) buyLevel = mean;
+  if (close > buyLevel) buyLevel = close;
   const trancheNotional = BigInt(state.hello.fees.min_notional_quote_units);
   if (
     !flattenPending &&
     pendingSells.size === 0 &&
-    rung < MAX_TRANCHES &&
+    tranches.length + pendingBuys < MAX_TRANCHES &&
     rsi < RSI_BUY_MAX &&
+    close <= mean &&
     state.cash >= trancheNotional &&
     state.weightRoom(SYMBOL) >= trancheNotional &&
-    close <= buyLevel
+    close <= buyLevel * (1 - BUY_STEP_BPS / 10000)
   ) {
+    buyLevel = close;
     pendingBuys += 1;
     return [
       { side: "buy", symbol: SYMBOL, notional_quote_units: trancheNotional, max_slippage_bps: MAX_SLIPPAGE_BPS },
